@@ -1,8 +1,25 @@
 import { DotLottie, DotLottieWorker } from './dotlottie.js'
 
-const wasmUrl = new URL('./dotlottie-player.wasm', import.meta.url).href
-DotLottie.setWasmUrl(wasmUrl)
-DotLottieWorker.setWasmUrl(wasmUrl)
+const originalWasmUrl = new URL('./dotlottie-player.wasm', import.meta.url).href
+
+async function prepareEngine() {
+  let wasmUrl = originalWasmUrl
+  if (typeof DecompressionStream === 'function') {
+    try {
+      const response = await fetch(new URL('./dotlottie-player.wasm.gz', import.meta.url))
+      if (!response.ok) throw new Error('Could not download Teem animation engine')
+      const stream = response.body.pipeThrough(new DecompressionStream('gzip'))
+      const bytes = await new Response(stream).arrayBuffer()
+      wasmUrl = URL.createObjectURL(new Blob([bytes], { type: 'application/wasm' }))
+    } catch (error) {
+      console.warn('Using the uncompressed animation engine', error)
+    }
+  }
+  DotLottie.setWasmUrl(wasmUrl)
+  DotLottieWorker.setWasmUrl(wasmUrl)
+}
+
+const engineReady = prepareEngine()
 
 const useWorker = typeof OffscreenCanvas !== 'undefined' &&
   typeof HTMLCanvasElement.prototype.transferControlToOffscreen === 'function'
@@ -46,7 +63,7 @@ function prepare(entry, data, worker) {
       ...(worker ? { workerId: 'teem-features' } : {})
     })
     entry.player = player
-    const timeout = setTimeout(() => reject(new Error('Animation initialization timed out')), 12000)
+    const timeout = setTimeout(() => reject(new Error('Animation initialization timed out')), 45000)
     player.addEventListener('loadError', event => {
       clearTimeout(timeout)
       reject(event.error || new Error('Animation initialization failed'))
@@ -63,7 +80,7 @@ function prepare(entry, data, worker) {
 }
 
 async function initialize(entry) {
-  const data = await entry.data
+  const [data] = await Promise.all([entry.data, engineReady])
   try {
     await prepare(entry, data, useWorker)
   } catch (error) {
